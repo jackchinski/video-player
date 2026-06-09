@@ -24,6 +24,7 @@ let sseClients = [];
 let vlcGeneration = 0;  // Tracks which VLC instance we're on (prevents exit handler races)
 let pollCount = 0;      // Throttle library saves
 let vlcHasPlayed = false; // True once VLC has reported 'playing' state at least once
+let stoppedPollCount = 0; // Consecutive polls where VLC reported 'stopped'
 
 // ─── Library Persistence ────────────────────────────────────────────────────
 function loadLibrary() {
@@ -214,12 +215,23 @@ async function pollVlcStatus() {
     // Track that VLC has actually started playing
     if (status.state === 'playing' || status.state === 'paused') {
       vlcHasPlayed = true;
+      stoppedPollCount = 0;
     }
 
     // ── Handle VLC 'stopped' state ──────────────────────────────────────────
     // VLC reports 'stopped' for BOTH "video ended naturally" and "user closed window".
     // We differentiate by checking where we were in the video (last known position).
-    if (status.state === 'stopped' && vlcHasPlayed) {
+    // Also handle case where vlcHasPlayed was never set (user skipped to end before first poll).
+    if (status.state === 'stopped') {
+      stoppedPollCount++;
+    }
+
+    const shouldHandleStopped = status.state === 'stopped' && (
+      vlcHasPlayed ||          // Normal case: we saw 'playing' before
+      stoppedPollCount >= 3    // Fallback: stuck in 'stopped' for 6+ seconds
+    );
+
+    if (shouldHandleStopped) {
       const lastPos = video.currentTime; // Last position from previous poll
       const lastDur = video.duration;
 
@@ -330,6 +342,7 @@ function launchVlc(filePath, startTime = 0) {
   const myGeneration = vlcGeneration;
   pollCount = 0;
   vlcHasPlayed = false;
+  stoppedPollCount = 0;
 
   const args = [
     filePath,
