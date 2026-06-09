@@ -23,6 +23,7 @@ let currentVideoId = null;
 let sseClients = [];
 let vlcGeneration = 0;  // Tracks which VLC instance we're on (prevents exit handler races)
 let pollCount = 0;      // Throttle library saves
+let vlcHasPlayed = false; // True once VLC has reported 'playing' state at least once
 
 // ─── Library Persistence ────────────────────────────────────────────────────
 function loadLibrary() {
@@ -210,11 +211,35 @@ async function pollVlcStatus() {
     const position = Math.floor(status.time || 0);
     const duration = Math.floor(status.length || 0);
 
+    // Track that VLC has actually started playing
+    if (status.state === 'playing' || status.state === 'paused') {
+      vlcHasPlayed = true;
+    }
+
+    // Detect user closed VLC window (Cmd+W, X button) — VLC reports 'stopped'
+    // but the process stays alive on macOS. Only trigger if we've seen 'playing' before.
+    // IMPORTANT: Check this BEFORE updating video.currentTime, because VLC resets
+    // status.time to 0 when stopped — we want to keep the last known position.
+    if (status.state === 'stopped' && vlcHasPlayed) {
+      console.log(`VLC stopped (user closed window) — saving progress at ${video.currentTime}s`);
+      if (video.currentTime > 0) {
+        video.status = 'partial';
+      }
+      video.lastPlayedAt = new Date().toISOString();
+      saveLibrary();
+      broadcastFullState();
+      stopPolling();
+      currentVideoId = null;
+      vlcHasPlayed = false;
+      // Do NOT auto-play next — user intentionally stopped
+      return;
+    }
+
+    // Only update currentTime from VLC when actually playing/paused
     video.currentTime = position;
     if (duration > 0) video.duration = duration;
 
-    // Check if video actually ended (reached >= 95% of duration)
-    // Don't use status.state === 'stopped' — that also fires when user closes VLC
+    // Check if video actually ended (reached near end of duration)
     if (duration > 0 && position >= duration - 2) {
       video.status = 'watched';
       video.currentTime = 0;
@@ -275,6 +300,7 @@ function launchVlc(filePath, startTime = 0) {
   vlcGeneration++;
   const myGeneration = vlcGeneration;
   pollCount = 0;
+  vlcHasPlayed = false;
 
   const args = [
     filePath,
