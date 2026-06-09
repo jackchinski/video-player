@@ -216,41 +216,70 @@ async function pollVlcStatus() {
       vlcHasPlayed = true;
     }
 
-    // Detect user closed VLC window (Cmd+W, X button) — VLC reports 'stopped'
-    // but the process stays alive on macOS. Only trigger if we've seen 'playing' before.
-    // IMPORTANT: Check this BEFORE updating video.currentTime, because VLC resets
-    // status.time to 0 when stopped — we want to keep the last known position.
+    // ── Handle VLC 'stopped' state ──────────────────────────────────────────
+    // VLC reports 'stopped' for BOTH "video ended naturally" and "user closed window".
+    // We differentiate by checking where we were in the video (last known position).
     if (status.state === 'stopped' && vlcHasPlayed) {
-      console.log(`VLC stopped (user closed window) — saving progress at ${video.currentTime}s`);
-      if (video.currentTime > 0) {
-        video.status = 'partial';
+      const lastPos = video.currentTime; // Last position from previous poll
+      const lastDur = video.duration;
+
+      // Was the video near the end? (≥90% watched OR within last 30s)
+      const nearEnd = lastDur > 0 && (
+        lastPos >= lastDur - 30 ||
+        (lastPos / lastDur) >= 0.90
+      );
+
+      if (nearEnd) {
+        // Video ended naturally → mark watched, auto-play next
+        console.log(`Video ended naturally (was at ${lastPos}s / ${lastDur}s) → playing next`);
+        video.status = 'watched';
+        video.currentTime = 0;
+        video.lastPlayedAt = new Date().toISOString();
+        const finishedId = currentVideoId;
+        saveLibrary();
+        broadcastFullState();
+        stopPolling();
+        currentVideoId = null;
+        vlcHasPlayed = false;
+        setTimeout(() => playNext(finishedId), 1000);
+      } else {
+        // User closed VLC window → save progress as partial
+        console.log(`VLC stopped (user closed window) — saving progress at ${lastPos}s`);
+        if (lastPos > 0) {
+          video.status = 'partial';
+        }
+        video.lastPlayedAt = new Date().toISOString();
+        saveLibrary();
+        broadcastFullState();
+        stopPolling();
+        currentVideoId = null;
+        vlcHasPlayed = false;
       }
-      video.lastPlayedAt = new Date().toISOString();
-      saveLibrary();
-      broadcastFullState();
-      stopPolling();
-      currentVideoId = null;
-      vlcHasPlayed = false;
-      // Do NOT auto-play next — user intentionally stopped
       return;
     }
 
-    // Only update currentTime from VLC when actually playing/paused
-    video.currentTime = position;
+    // ── Update position from live playback ──────────────────────────────────
+    // Cap position at duration to handle arrow-key skip overshooting
+    if (duration > 0 && position > duration) {
+      video.currentTime = duration;
+    } else {
+      video.currentTime = position;
+    }
     if (duration > 0) video.duration = duration;
 
-    // Check if video actually ended (reached near end of duration)
+    // Check if video is at the very end while still "playing" (catches it before 'stopped')
     if (duration > 0 && position >= duration - 2) {
       video.status = 'watched';
       video.currentTime = 0;
       video.lastPlayedAt = new Date().toISOString();
+      const finishedId = currentVideoId;
       saveLibrary();
       broadcastFullState();
       stopPolling();
       currentVideoId = null;
 
-      // Auto-play next
-      setTimeout(() => playNext(), 1000);
+      // Auto-play next in sequence
+      setTimeout(() => playNext(finishedId), 1000);
       return;
     }
 
@@ -393,10 +422,32 @@ function playVideo(id) {
   return { success: true, startTime };
 }
 
-function playNext() {
-  // Find next unwatched or partial video
-  const next = library.find(v => !v.missing && (v.status === 'unwatched' || v.status === 'partial'));
-  if (next) {
+function playNext(finishedVideoId) {
+  // Find the video that just finished and play the next one in queue order
+  let nextIndex = -1;
+
+  if (finishedVideoId) {
+    const finishedIndex = library.findIndex(v => v.id === finishedVideoId);
+    if (finishedIndex !== -1) {
+      nextIndex = finishedIndex + 1;
+    }
+  }
+
+  // If we couldn't determine position (e.g. "Next" button with no context),
+  // fall back to first unwatched/partial video
+  if (nextIndex === -1 || nextIndex >= library.length) {
+    const fallback = library.findIndex(v => !v.missing && (v.status === 'unwatched' || v.status === 'partial'));
+    if (fallback !== -1) {
+      nextIndex = fallback;
+    } else {
+      console.log('Queue complete — no more videos to play');
+      broadcast('queue-complete', {});
+      return;
+    }
+  }
+
+  const next = library[nextIndex];
+  if (next && !next.missing) {
     console.log(`Auto-playing next: ${next.fileName}`);
     playVideo(next.id);
   } else {
