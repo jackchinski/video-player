@@ -21,6 +21,8 @@ let vlcProcess = null;
 let vlcPolling = null;
 let currentVideoId = null;
 let sseClients = [];
+let vlcGeneration = 0;  // Tracks which VLC instance we're on (prevents exit handler races)
+let pollCount = 0;      // Throttle library saves
 
 // ─── Library Persistence ────────────────────────────────────────────────────
 function loadLibrary() {
@@ -211,8 +213,9 @@ async function pollVlcStatus() {
     video.currentTime = position;
     if (duration > 0) video.duration = duration;
 
-    // Check if video ended
-    if (status.state === 'stopped' || (duration > 0 && position >= duration - 2)) {
+    // Check if video actually ended (reached >= 95% of duration)
+    // Don't use status.state === 'stopped' — that also fires when user closes VLC
+    if (duration > 0 && position >= duration - 2) {
       video.status = 'watched';
       video.currentTime = 0;
       video.lastPlayedAt = new Date().toISOString();
@@ -233,8 +236,14 @@ async function pollVlcStatus() {
     }
 
     video.lastPlayedAt = new Date().toISOString();
-    saveLibrary();
 
+    // Only save to disk periodically (every ~20s) to avoid excessive I/O
+    pollCount++;
+    if (pollCount % 10 === 0) {
+      saveLibrary();
+    }
+
+    // Send lightweight playback update (frontend won't re-render the full list)
     broadcast('playback', {
       videoId: currentVideoId,
       currentTime: position,
@@ -262,6 +271,11 @@ function launchVlc(filePath, startTime = 0) {
   // Kill existing VLC process if any
   killVlc();
 
+  // Increment generation so old exit handlers know to ignore themselves
+  vlcGeneration++;
+  const myGeneration = vlcGeneration;
+  pollCount = 0;
+
   const args = [
     filePath,
     '--extraintf', 'http',
@@ -271,10 +285,10 @@ function launchVlc(filePath, startTime = 0) {
   ];
 
   if (startTime > 0) {
-    args.push('--start-time', String(startTime));
+    args.push('--start-time', String(Math.floor(startTime)));
   }
 
-  console.log(`Launching VLC: ${path.basename(filePath)} @ ${startTime}s`);
+  console.log(`Launching VLC [gen ${myGeneration}]: ${path.basename(filePath)} @ ${startTime}s`);
 
   vlcProcess = spawn(VLC_PATH, args, {
     detached: false,
@@ -283,15 +297,26 @@ function launchVlc(filePath, startTime = 0) {
 
   vlcProcess.on('error', err => {
     console.error('VLC launch error:', err.message);
-    currentVideoId = null;
-    broadcastFullState();
+    // Only handle if this is still the current generation
+    if (myGeneration === vlcGeneration) {
+      currentVideoId = null;
+      broadcastFullState();
+    }
   });
 
   vlcProcess.on('exit', (code) => {
-    console.log(`VLC exited with code ${code}`);
+    console.log(`VLC [gen ${myGeneration}] exited with code ${code}`);
+
+    // CRITICAL: Only handle exit if this is still the current VLC instance.
+    // If a new VLC was spawned, myGeneration will be stale — skip cleanup.
+    if (myGeneration !== vlcGeneration) {
+      console.log(`  Ignoring exit for old generation ${myGeneration} (current: ${vlcGeneration})`);
+      return;
+    }
+
     stopPolling();
 
-    // Save final state
+    // Save final state — user closed VLC, so mark as partial if they had progress
     if (currentVideoId) {
       const video = findVideoById(currentVideoId);
       if (video && video.status !== 'watched') {

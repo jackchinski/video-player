@@ -329,7 +329,7 @@ function connectSSE() {
     currentVideoId = data.videoId;
     updateNowPlaying(data);
 
-    // Update the video in our local state too
+    // Update the video in our local state
     const video = videos.find(v => v.id === data.videoId);
     if (video) {
       video.currentTime = data.currentTime;
@@ -337,7 +337,51 @@ function connectSSE() {
       if (data.currentTime > 0 && data.duration > 0) {
         video.status = (data.currentTime / data.duration) >= 0.95 ? 'watched' : 'partial';
       }
-      renderVideoList();
+
+      // Targeted DOM update — only update the specific video row, not full re-render
+      const row = document.querySelector(`.video-item[data-id="${data.videoId}"]`);
+      if (row) {
+        const pct = getProgressPercent(video);
+        const circumference = 2 * Math.PI * 14;
+        const dashOffset = circumference - (pct / 100) * circumference;
+
+        // Update progress ring
+        const ringFill = row.querySelector('.ring-fill');
+        if (ringFill) {
+          ringFill.setAttribute('stroke-dashoffset', dashOffset);
+        }
+        const pctLabel = row.querySelector('.status-indicator span');
+        if (pctLabel) {
+          pctLabel.textContent = `${pct}%`;
+        }
+
+        // Update meta text
+        const metaEl = row.querySelector('.video-meta');
+        if (metaEl && video.duration > 0) {
+          metaEl.innerHTML = `${formatTime(video.currentTime)} / ${formatTime(video.duration)}`;
+        }
+
+        // Update progress bar
+        let progressBar = row.querySelector('.video-progress-bar');
+        if (video.status === 'partial' && video.duration > 0) {
+          if (!progressBar) {
+            progressBar = document.createElement('div');
+            progressBar.className = 'video-progress-bar';
+            progressBar.innerHTML = `<div class="video-progress-fill" style="width:${pct}%"></div>`;
+            row.appendChild(progressBar);
+          } else {
+            const fill = progressBar.querySelector('.video-progress-fill');
+            if (fill) fill.style.width = `${pct}%`;
+          }
+        }
+
+        // Add is-playing class if not already there
+        if (!row.classList.contains('is-playing')) {
+          // Remove is-playing from all others first
+          document.querySelectorAll('.video-item.is-playing').forEach(el => el.classList.remove('is-playing'));
+          row.classList.add('is-playing');
+        }
+      }
     }
   });
 
