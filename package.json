@@ -1,0 +1,16 @@
+{
+  "name": "video-queue-manager",
+  "version": "1.0.0",
+  "description": "A local video queue manager that watches a folder for MKV files, tracks watch progress, and plays them in VLC",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js",
+    "create-app": "bash scripts/create-app-bundle.sh"
+  },
+  "dependencies": {
+    "chokidar": "^3.6.0",
+    "express": "^4.21.0",
+    "uuid": "^9.0.1"
+  }
+}

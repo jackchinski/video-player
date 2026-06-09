@@ -1,0 +1,5 @@
+node_modules/
+library.json
+.server.pid
+.server.log
+VideoQueue.app/

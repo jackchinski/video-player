@@ -1,0 +1,510 @@
+const express = require('express');
+const path = require('path');
+const fs = require('fs');
+const { spawn, execSync } = require('child_process');
+const http = require('http');
+const chokidar = require('chokidar');
+const { v4: uuidv4 } = require('uuid');
+
+// ─── Config ─────────────────────────────────────────────────────────────────
+const PORT = 3000;
+const VLC_HTTP_PORT = 9090;
+const VLC_HTTP_PASSWORD = 'vlcremote';
+const VLC_PATH = '/Applications/VLC.app/Contents/MacOS/VLC';
+const WATCH_FOLDER = path.join(require('os').homedir(), 'Desktop', 'dropZone');
+const LIBRARY_FILE = path.join(__dirname, 'library.json');
+const POLL_INTERVAL_MS = 2000;
+
+// ─── State ──────────────────────────────────────────────────────────────────
+let library = []; // Array of video objects
+let vlcProcess = null;
+let vlcPolling = null;
+let currentVideoId = null;
+let sseClients = [];
+
+// ─── Library Persistence ────────────────────────────────────────────────────
+function loadLibrary() {
+  try {
+    if (fs.existsSync(LIBRARY_FILE)) {
+      library = JSON.parse(fs.readFileSync(LIBRARY_FILE, 'utf-8'));
+    }
+  } catch (e) {
+    console.error('Failed to load library:', e.message);
+    library = [];
+  }
+}
+
+function saveLibrary() {
+  try {
+    fs.writeFileSync(LIBRARY_FILE, JSON.stringify(library, null, 2));
+  } catch (e) {
+    console.error('Failed to save library:', e.message);
+  }
+}
+
+function findVideoByPath(filePath) {
+  return library.find(v => v.filePath === filePath);
+}
+
+function findVideoById(id) {
+  return library.find(v => v.id === id);
+}
+
+// ─── Broadcast SSE ──────────────────────────────────────────────────────────
+function broadcast(event, data) {
+  const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  sseClients = sseClients.filter(res => {
+    try {
+      res.write(msg);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+
+function broadcastFullState() {
+  broadcast('library', { videos: library, currentVideoId });
+}
+
+// ─── Watch Folder ───────────────────────────────────────────────────────────
+function ensureWatchFolder() {
+  if (!fs.existsSync(WATCH_FOLDER)) {
+    fs.mkdirSync(WATCH_FOLDER, { recursive: true });
+    console.log(`Created watch folder: ${WATCH_FOLDER}`);
+  }
+}
+
+function isMkv(filePath) {
+  return path.extname(filePath).toLowerCase() === '.mkv';
+}
+
+// Natural sort: "Episode 2" before "Episode 10"
+function naturalCompare(a, b) {
+  return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+}
+
+function scanFolder() {
+  const files = fs.readdirSync(WATCH_FOLDER).filter(f => isMkv(f)).sort(naturalCompare);
+  let added = 0;
+  for (const file of files) {
+    const fullPath = path.join(WATCH_FOLDER, file);
+    if (!findVideoByPath(fullPath)) {
+      library.push({
+        id: uuidv4(),
+        filePath: fullPath,
+        fileName: file,
+        status: 'unwatched',
+        currentTime: 0,
+        duration: 0,
+        addedAt: new Date().toISOString(),
+        lastPlayedAt: null,
+        missing: false,
+      });
+      added++;
+    }
+  }
+
+  // Mark missing files
+  for (const video of library) {
+    video.missing = !fs.existsSync(video.filePath);
+  }
+
+  if (added > 0) {
+    saveLibrary();
+    broadcastFullState();
+    console.log(`Scanned folder: added ${added} new video(s)`);
+  }
+}
+
+function startWatcher() {
+  ensureWatchFolder();
+  scanFolder();
+
+  const watcher = chokidar.watch(WATCH_FOLDER, {
+    ignored: /(^|[\/\\])\../, // ignore dotfiles
+    persistent: true,
+    ignoreInitial: true,
+    awaitWriteFinish: {
+      stabilityThreshold: 2000,
+      pollInterval: 500,
+    },
+  });
+
+  watcher.on('add', filePath => {
+    if (!isMkv(filePath)) return;
+    if (findVideoByPath(filePath)) return;
+
+    console.log(`New video detected: ${path.basename(filePath)}`);
+    library.push({
+      id: uuidv4(),
+      filePath,
+      fileName: path.basename(filePath),
+      status: 'unwatched',
+      currentTime: 0,
+      duration: 0,
+      addedAt: new Date().toISOString(),
+      lastPlayedAt: null,
+      missing: false,
+    });
+    saveLibrary();
+    broadcastFullState();
+  });
+
+  watcher.on('unlink', filePath => {
+    const video = findVideoByPath(filePath);
+    if (video) {
+      video.missing = true;
+      saveLibrary();
+      broadcastFullState();
+      console.log(`Video file removed: ${video.fileName}`);
+    }
+  });
+
+  console.log(`Watching folder: ${WATCH_FOLDER}`);
+}
+
+// ─── VLC Control ────────────────────────────────────────────────────────────
+function vlcHttpRequest(path) {
+  return new Promise((resolve, reject) => {
+    const options = {
+      hostname: '127.0.0.1',
+      port: VLC_HTTP_PORT,
+      path,
+      auth: `:${VLC_HTTP_PASSWORD}`,
+      timeout: 2000,
+    };
+
+    const req = http.get(options, res => {
+      let data = '';
+      res.on('data', chunk => (data += chunk));
+      res.on('end', () => {
+        try {
+          resolve(JSON.parse(data));
+        } catch {
+          resolve(null);
+        }
+      });
+    });
+
+    req.on('error', reject);
+    req.on('timeout', () => {
+      req.destroy();
+      reject(new Error('VLC HTTP request timed out'));
+    });
+  });
+}
+
+async function pollVlcStatus() {
+  if (!currentVideoId) return;
+
+  try {
+    const status = await vlcHttpRequest('/requests/status.json');
+    if (!status) return;
+
+    const video = findVideoById(currentVideoId);
+    if (!video) return;
+
+    const position = Math.floor(status.time || 0);
+    const duration = Math.floor(status.length || 0);
+
+    video.currentTime = position;
+    if (duration > 0) video.duration = duration;
+
+    // Check if video ended
+    if (status.state === 'stopped' || (duration > 0 && position >= duration - 2)) {
+      video.status = 'watched';
+      video.currentTime = 0;
+      video.lastPlayedAt = new Date().toISOString();
+      saveLibrary();
+      broadcastFullState();
+      stopPolling();
+      currentVideoId = null;
+
+      // Auto-play next
+      setTimeout(() => playNext(), 1000);
+      return;
+    }
+
+    // Update status
+    if (position > 0 && duration > 0) {
+      const pct = position / duration;
+      video.status = pct >= 0.95 ? 'watched' : 'partial';
+    }
+
+    video.lastPlayedAt = new Date().toISOString();
+    saveLibrary();
+
+    broadcast('playback', {
+      videoId: currentVideoId,
+      currentTime: position,
+      duration,
+      state: status.state,
+    });
+  } catch {
+    // VLC might not be ready yet or was closed
+  }
+}
+
+function startPolling() {
+  stopPolling();
+  vlcPolling = setInterval(pollVlcStatus, POLL_INTERVAL_MS);
+}
+
+function stopPolling() {
+  if (vlcPolling) {
+    clearInterval(vlcPolling);
+    vlcPolling = null;
+  }
+}
+
+function launchVlc(filePath, startTime = 0) {
+  // Kill existing VLC process if any
+  killVlc();
+
+  const args = [
+    filePath,
+    '--extraintf', 'http',
+    '--http-password', VLC_HTTP_PASSWORD,
+    '--http-port', String(VLC_HTTP_PORT),
+    '--no-video-title-show',
+  ];
+
+  if (startTime > 0) {
+    args.push('--start-time', String(startTime));
+  }
+
+  console.log(`Launching VLC: ${path.basename(filePath)} @ ${startTime}s`);
+
+  vlcProcess = spawn(VLC_PATH, args, {
+    detached: false,
+    stdio: 'ignore',
+  });
+
+  vlcProcess.on('error', err => {
+    console.error('VLC launch error:', err.message);
+    currentVideoId = null;
+    broadcastFullState();
+  });
+
+  vlcProcess.on('exit', (code) => {
+    console.log(`VLC exited with code ${code}`);
+    stopPolling();
+
+    // Save final state
+    if (currentVideoId) {
+      const video = findVideoById(currentVideoId);
+      if (video && video.status !== 'watched') {
+        if (video.currentTime > 0) {
+          video.status = 'partial';
+        }
+        saveLibrary();
+      }
+      currentVideoId = null;
+      broadcastFullState();
+    }
+
+    vlcProcess = null;
+  });
+
+  // Wait a bit for VLC HTTP interface to be ready, then start polling
+  setTimeout(startPolling, 3000);
+}
+
+function killVlc() {
+  stopPolling();
+  if (vlcProcess) {
+    try {
+      vlcProcess.kill('SIGTERM');
+    } catch {}
+    vlcProcess = null;
+  }
+}
+
+function playVideo(id) {
+  const video = findVideoById(id);
+  if (!video) return { error: 'Video not found' };
+  if (video.missing) return { error: 'Video file is missing' };
+  if (!fs.existsSync(video.filePath)) {
+    video.missing = true;
+    saveLibrary();
+    return { error: 'Video file not found on disk' };
+  }
+
+  currentVideoId = id;
+  video.lastPlayedAt = new Date().toISOString();
+
+  const startTime = video.status === 'partial' ? video.currentTime : 0;
+  launchVlc(video.filePath, startTime);
+  saveLibrary();
+  broadcastFullState();
+
+  return { success: true, startTime };
+}
+
+function playNext() {
+  // Find next unwatched or partial video
+  const next = library.find(v => !v.missing && (v.status === 'unwatched' || v.status === 'partial'));
+  if (next) {
+    console.log(`Auto-playing next: ${next.fileName}`);
+    playVideo(next.id);
+  } else {
+    console.log('Queue complete — no more videos to play');
+    broadcast('queue-complete', {});
+  }
+}
+
+// ─── Express App ────────────────────────────────────────────────────────────
+const app = express();
+app.use(express.json());
+app.use(express.static(path.join(__dirname, 'public')));
+
+// --- API Routes ---
+
+// Get all videos
+app.get('/api/videos', (req, res) => {
+  res.json({ videos: library, currentVideoId });
+});
+
+// Remove a video from library
+app.delete('/api/videos/:id', (req, res) => {
+  const idx = library.findIndex(v => v.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ error: 'Not found' });
+
+  if (currentVideoId === req.params.id) {
+    killVlc();
+    currentVideoId = null;
+  }
+
+  library.splice(idx, 1);
+  saveLibrary();
+  broadcastFullState();
+  res.json({ success: true });
+});
+
+// Play a video
+app.post('/api/videos/:id/play', (req, res) => {
+  const result = playVideo(req.params.id);
+  if (result.error) return res.status(400).json(result);
+  res.json(result);
+});
+
+// Reset watch progress
+app.post('/api/videos/:id/reset', (req, res) => {
+  const video = findVideoById(req.params.id);
+  if (!video) return res.status(404).json({ error: 'Not found' });
+
+  video.status = 'unwatched';
+  video.currentTime = 0;
+  video.duration = 0;
+  video.lastPlayedAt = null;
+  saveLibrary();
+  broadcastFullState();
+  res.json({ success: true });
+});
+
+// Mark as watched
+app.post('/api/videos/:id/watched', (req, res) => {
+  const video = findVideoById(req.params.id);
+  if (!video) return res.status(404).json({ error: 'Not found' });
+
+  video.status = 'watched';
+  video.currentTime = 0;
+  video.lastPlayedAt = new Date().toISOString();
+  saveLibrary();
+  broadcastFullState();
+  res.json({ success: true });
+});
+
+// Reorder videos
+app.post('/api/videos/reorder', (req, res) => {
+  const { orderedIds } = req.body;
+  if (!Array.isArray(orderedIds)) return res.status(400).json({ error: 'orderedIds required' });
+
+  const reordered = [];
+  for (const id of orderedIds) {
+    const video = findVideoById(id);
+    if (video) reordered.push(video);
+  }
+  // Append any videos not in the new order (shouldn't happen, but safety)
+  for (const video of library) {
+    if (!reordered.includes(video)) reordered.push(video);
+  }
+  library = reordered;
+  saveLibrary();
+  broadcastFullState();
+  res.json({ success: true });
+});
+
+// Stop VLC
+app.post('/api/vlc/stop', (req, res) => {
+  killVlc();
+  if (currentVideoId) {
+    const video = findVideoById(currentVideoId);
+    if (video && video.currentTime > 0) video.status = 'partial';
+    saveLibrary();
+    currentVideoId = null;
+    broadcastFullState();
+  }
+  res.json({ success: true });
+});
+
+// Play next
+app.post('/api/vlc/next', (req, res) => {
+  killVlc();
+  if (currentVideoId) {
+    const video = findVideoById(currentVideoId);
+    if (video && video.currentTime > 0) video.status = 'partial';
+    saveLibrary();
+    currentVideoId = null;
+  }
+  playNext();
+  res.json({ success: true });
+});
+
+// Force re-scan
+app.post('/api/scan', (req, res) => {
+  scanFolder();
+  res.json({ success: true, count: library.length });
+});
+
+// SSE endpoint
+app.get('/api/events', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+
+  // Send initial state
+  const initMsg = `event: library\ndata: ${JSON.stringify({ videos: library, currentVideoId })}\n\n`;
+  res.write(initMsg);
+
+  sseClients.push(res);
+
+  req.on('close', () => {
+    sseClients = sseClients.filter(c => c !== res);
+  });
+});
+
+// ─── Start ──────────────────────────────────────────────────────────────────
+loadLibrary();
+startWatcher();
+
+app.listen(PORT, () => {
+  console.log(`\n  🎬 Video Queue Manager running at http://localhost:${PORT}`);
+  console.log(`  📁 Watching folder: ${WATCH_FOLDER}\n`);
+});
+
+// Graceful shutdown
+process.on('SIGINT', () => {
+  console.log('\nShutting down...');
+  killVlc();
+  saveLibrary();
+  process.exit(0);
+});
+
+process.on('SIGTERM', () => {
+  killVlc();
+  saveLibrary();
+  process.exit(0);
+});
