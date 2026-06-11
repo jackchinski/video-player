@@ -2,7 +2,6 @@
 let videos = [];
 let currentVideoId = null;
 let contextMenuVideoId = null;
-let dragSrcId = null;
 
 // ─── DOM Refs ───────────────────────────────────────────────────────────────
 const videoListEl = document.getElementById('video-list');
@@ -13,6 +12,8 @@ const nowPlayingTitle = document.getElementById('now-playing-title');
 const nowPlayingTime = document.getElementById('now-playing-time');
 const nowPlayingProgress = document.getElementById('now-playing-progress');
 const contextMenuEl = document.getElementById('context-menu');
+const btnContinue = document.getElementById('btn-continue');
+const continueEpisodeEl = document.getElementById('continue-episode');
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 function formatTime(seconds) {
@@ -37,6 +38,35 @@ function timeAgo(dateStr) {
   const days = Math.floor(hours / 24);
   if (days === 1) return 'yesterday';
   return `${days}d ago`;
+}
+
+// Find the best video to "Continue Watching"
+// Priority: most recently played partial video, then first unwatched in queue
+function getContinueVideo() {
+  // First, look for partial videos — pick the one with the most recent lastPlayedAt
+  const partials = videos
+    .filter(v => v.status === 'partial' && !v.missing)
+    .sort((a, b) => new Date(b.lastPlayedAt || 0) - new Date(a.lastPlayedAt || 0));
+  if (partials.length > 0) return partials[0];
+
+  // Otherwise, find the first unwatched video in queue order
+  const firstUnwatched = videos.find(v => v.status === 'unwatched' && !v.missing);
+  if (firstUnwatched) return firstUnwatched;
+
+  return null;
+}
+
+function updateContinueButton() {
+  const video = getContinueVideo();
+  if (video) {
+    btnContinue.classList.remove('disabled');
+    continueEpisodeEl.textContent = cleanFileName(video.fileName);
+    btnContinue.dataset.videoId = video.id;
+  } else {
+    btnContinue.classList.add('disabled');
+    continueEpisodeEl.textContent = 'All caught up!';
+    btnContinue.dataset.videoId = '';
+  }
 }
 
 function cleanFileName(name) {
@@ -69,6 +99,8 @@ function renderVideoList() {
   if (partial > 0) parts.push(`${partial} in progress`);
   if (watched > 0) parts.push(`${watched} watched`);
   subtitleEl.textContent = `${videos.length} video${videos.length !== 1 ? 's' : ''} · ${parts.join(' · ')}`;
+
+  updateContinueButton();
 
   videoListEl.innerHTML = videos.map((video, index) => {
     const isPlaying = video.id === currentVideoId;
@@ -126,20 +158,8 @@ function renderVideoList() {
     return `
       <div class="video-item ${isPlaying ? 'is-playing' : ''} ${video.missing ? 'is-missing' : ''}"
            data-id="${video.id}"
-           draggable="true"
-           ondragstart="onDragStart(event)"
-           ondragover="onDragOver(event)"
-           ondrop="onDrop(event)"
-           ondragend="onDragEnd(event)"
            onclick="onVideoClick('${video.id}')"
            oncontextmenu="onContextMenu(event, '${video.id}')">
-        <div class="drag-handle">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-            <circle cx="9" cy="6" r="1.5"></circle><circle cx="15" cy="6" r="1.5"></circle>
-            <circle cx="9" cy="12" r="1.5"></circle><circle cx="15" cy="12" r="1.5"></circle>
-            <circle cx="9" cy="18" r="1.5"></circle><circle cx="15" cy="18" r="1.5"></circle>
-          </svg>
-        </div>
         <span class="video-index">${index + 1}</span>
         ${statusIcon}
         <div class="video-info">
@@ -251,49 +271,6 @@ contextMenuEl.querySelectorAll('.context-item').forEach(btn => {
   });
 });
 
-// ─── Drag & Drop Reorder ────────────────────────────────────────────────────
-function onDragStart(e) {
-  dragSrcId = e.currentTarget.dataset.id;
-  e.currentTarget.classList.add('is-dragging');
-  e.dataTransfer.effectAllowed = 'move';
-}
-
-function onDragOver(e) {
-  e.preventDefault();
-  e.dataTransfer.dropEffect = 'move';
-
-  // Clear all drag-over classes
-  document.querySelectorAll('.video-item').forEach(el => el.classList.remove('drag-over'));
-  e.currentTarget.classList.add('drag-over');
-}
-
-function onDrop(e) {
-  e.preventDefault();
-  const targetId = e.currentTarget.dataset.id;
-
-  document.querySelectorAll('.video-item').forEach(el => el.classList.remove('drag-over'));
-
-  if (dragSrcId && dragSrcId !== targetId) {
-    // Reorder: move dragSrcId before targetId
-    const ids = videos.map(v => v.id);
-    const srcIdx = ids.indexOf(dragSrcId);
-    const tgtIdx = ids.indexOf(targetId);
-
-    if (srcIdx !== -1 && tgtIdx !== -1) {
-      ids.splice(srcIdx, 1);
-      ids.splice(tgtIdx, 0, dragSrcId);
-      api('POST', '/videos/reorder', { orderedIds: ids });
-    }
-  }
-}
-
-function onDragEnd(e) {
-  dragSrcId = null;
-  document.querySelectorAll('.video-item').forEach(el => {
-    el.classList.remove('is-dragging', 'drag-over');
-  });
-}
-
 // ─── Header Actions ─────────────────────────────────────────────────────────
 document.getElementById('btn-scan').addEventListener('click', () => {
   api('POST', '/scan');
@@ -305,6 +282,13 @@ document.getElementById('btn-stop').addEventListener('click', () => {
 
 document.getElementById('btn-next').addEventListener('click', () => {
   api('POST', '/vlc/next');
+});
+
+btnContinue.addEventListener('click', () => {
+  const videoId = btnContinue.dataset.videoId;
+  if (videoId) {
+    api('POST', `/videos/${videoId}/play`);
+  }
 });
 
 document.getElementById('btn-open-folder').addEventListener('click', () => {
@@ -401,10 +385,6 @@ function connectSSE() {
 // ─── Init ───────────────────────────────────────────────────────────────────
 connectSSE();
 
-// Make drag functions globally accessible (used in inline handlers)
-window.onDragStart = onDragStart;
-window.onDragOver = onDragOver;
-window.onDrop = onDrop;
-window.onDragEnd = onDragEnd;
+// Make event functions globally accessible (used in inline handlers)
 window.onVideoClick = onVideoClick;
 window.onContextMenu = onContextMenu;

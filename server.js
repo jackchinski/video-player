@@ -531,26 +531,6 @@ app.post('/api/videos/:id/watched', (req, res) => {
   res.json({ success: true });
 });
 
-// Reorder videos
-app.post('/api/videos/reorder', (req, res) => {
-  const { orderedIds } = req.body;
-  if (!Array.isArray(orderedIds)) return res.status(400).json({ error: 'orderedIds required' });
-
-  const reordered = [];
-  for (const id of orderedIds) {
-    const video = findVideoById(id);
-    if (video) reordered.push(video);
-  }
-  // Append any videos not in the new order (shouldn't happen, but safety)
-  for (const video of library) {
-    if (!reordered.includes(video)) reordered.push(video);
-  }
-  library = reordered;
-  saveLibrary();
-  broadcastFullState();
-  res.json({ success: true });
-});
-
 // Stop VLC
 app.post('/api/vlc/stop', (req, res) => {
   killVlc();
