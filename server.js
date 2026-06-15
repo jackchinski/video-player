@@ -31,6 +31,7 @@ function loadLibrary() {
   try {
     if (fs.existsSync(LIBRARY_FILE)) {
       library = JSON.parse(fs.readFileSync(LIBRARY_FILE, 'utf-8'));
+      library.sort((a, b) => naturalCompare(a.fileName, b.fileName));
     }
   } catch (e) {
     console.error('Failed to load library:', e.message);
@@ -67,12 +68,8 @@ function broadcast(event, data) {
   });
 }
 
-function getSortedLibrary() {
-  return [...library].sort((a, b) => naturalCompare(a.fileName, b.fileName));
-}
-
 function broadcastFullState() {
-  broadcast('library', { videos: getSortedLibrary(), currentVideoId });
+  broadcast('library', { videos: library, currentVideoId });
 }
 
 // ─── Watch Folder ───────────────────────────────────────────────────────────
@@ -119,6 +116,7 @@ function scanFolder() {
   }
 
   if (added > 0) {
+    library.sort((a, b) => naturalCompare(a.fileName, b.fileName));
     saveLibrary();
     broadcastFullState();
     console.log(`Scanned folder: added ${added} new video(s)`);
@@ -155,6 +153,7 @@ function startWatcher() {
       lastPlayedAt: null,
       missing: false,
     });
+    library.sort((a, b) => naturalCompare(a.fileName, b.fileName));
     saveLibrary();
     broadcastFullState();
   });
@@ -482,7 +481,7 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 // Get all videos
 app.get('/api/videos', (req, res) => {
-  res.json({ videos: getSortedLibrary(), currentVideoId });
+  res.json({ videos: library, currentVideoId });
 });
 
 // Remove a video from library
@@ -575,7 +574,7 @@ app.get('/api/events', (req, res) => {
   res.setHeader('X-Accel-Buffering', 'no');
 
   // Send initial state
-  const initMsg = `event: library\ndata: ${JSON.stringify({ videos: getSortedLibrary(), currentVideoId })}\n\n`;
+  const initMsg = `event: library\ndata: ${JSON.stringify({ videos: library, currentVideoId })}\n\n`;
   res.write(initMsg);
 
   sseClients.push(res);
