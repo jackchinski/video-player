@@ -67,8 +67,12 @@ function broadcast(event, data) {
   });
 }
 
+function getSortedLibrary() {
+  return [...library].sort((a, b) => naturalCompare(a.fileName, b.fileName));
+}
+
 function broadcastFullState() {
-  broadcast('library', { videos: library, currentVideoId });
+  broadcast('library', { videos: getSortedLibrary(), currentVideoId });
 }
 
 // ─── Watch Folder ───────────────────────────────────────────────────────────
@@ -478,7 +482,7 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 // Get all videos
 app.get('/api/videos', (req, res) => {
-  res.json({ videos: library, currentVideoId });
+  res.json({ videos: getSortedLibrary(), currentVideoId });
 });
 
 // Remove a video from library
@@ -571,7 +575,7 @@ app.get('/api/events', (req, res) => {
   res.setHeader('X-Accel-Buffering', 'no');
 
   // Send initial state
-  const initMsg = `event: library\ndata: ${JSON.stringify({ videos: library, currentVideoId })}\n\n`;
+  const initMsg = `event: library\ndata: ${JSON.stringify({ videos: getSortedLibrary(), currentVideoId })}\n\n`;
   res.write(initMsg);
 
   sseClients.push(res);
