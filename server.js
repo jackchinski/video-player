@@ -709,10 +709,41 @@ app.post('/api/set-folder', (req, res) => {
   // Ensure it exists
   ensureWatchFolder();
 
-  // Clear library and re-scan from new folder
+  // Preserve watch progress for videos with matching filenames.
+  // Build a lookup of existing progress by filename so we can restore it
+  // after scanning the new folder.
+  const progressByName = {};
+  for (const video of library) {
+    progressByName[video.fileName] = {
+      status: video.status,
+      currentTime: video.currentTime,
+      duration: video.duration,
+      lastPlayedAt: video.lastPlayedAt,
+    };
+  }
+
+  // Re-scan from new folder
   library = [];
-  saveLibrary();
   startWatcher();
+
+  // Restore any matching progress
+  let restored = 0;
+  for (const video of library) {
+    const prev = progressByName[video.fileName];
+    if (prev) {
+      video.status = prev.status;
+      video.currentTime = prev.currentTime;
+      video.duration = prev.duration;
+      video.lastPlayedAt = prev.lastPlayedAt;
+      restored++;
+    }
+  }
+
+  if (restored > 0) {
+    console.log(`  Restored watch progress for ${restored} video(s)`);
+  }
+
+  saveLibrary();
   broadcastFullState();
 
   console.log(`Watch folder changed to: ${watchFolder}`);
