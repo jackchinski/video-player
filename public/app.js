@@ -2,10 +2,13 @@
 let videos = [];
 let currentVideoId = null;
 let contextMenuVideoId = null;
+let isWatchFolderMissing = false;
+let currentWatchFolder = '';
 
 // ─── DOM Refs ───────────────────────────────────────────────────────────────
 const videoListEl = document.getElementById('video-list');
 const emptyStateEl = document.getElementById('empty-state');
+const folderMissingEl = document.getElementById('folder-missing-state');
 const subtitleEl = document.getElementById('subtitle');
 const nowPlayingEl = document.getElementById('now-playing');
 const nowPlayingTitle = document.getElementById('now-playing-title');
@@ -81,10 +84,32 @@ function getProgressPercent(video) {
 
 // ─── Rendering ──────────────────────────────────────────────────────────────
 function renderVideoList() {
+  // Folder missing state
+  if (isWatchFolderMissing) {
+    videoListEl.innerHTML = '';
+    emptyStateEl.style.display = 'none';
+    folderMissingEl.style.display = 'flex';
+    subtitleEl.textContent = 'Watch folder missing';
+    document.getElementById('missing-folder-path').textContent = currentWatchFolder;
+    return;
+  }
+
+  folderMissingEl.style.display = 'none';
+  document.getElementById('locate-results').style.display = 'none';
+  document.getElementById('locate-results-list').innerHTML = '';
+
   if (videos.length === 0) {
     videoListEl.innerHTML = '';
     emptyStateEl.style.display = 'flex';
     subtitleEl.textContent = 'Waiting for videos...';
+    // Update the welcome text dynamically based on actual folder path
+    const folderName = currentWatchFolder.split('/').pop() || 'dropZone';
+    const parentPath = currentWatchFolder.split('/').slice(0, -1).join('/');
+    const shortParent = parentPath.replace(/^\/Users\/[^/]+/, '~');
+    document.getElementById('folder-path').textContent = currentWatchFolder;
+    document.querySelector('#empty-state h2').textContent = `Welcome to Video Queue`;
+    document.querySelector('#empty-state > p').innerHTML = 
+      `A <strong>${folderName}</strong> folder has been created at <strong>${shortParent}</strong>.<br>Drop your <code>.mkv</code> video files in there to get started.`;
     return;
   }
 
@@ -295,6 +320,74 @@ document.getElementById('btn-open-folder').addEventListener('click', () => {
   api('POST', '/open-folder');
 });
 
+// ─── Folder Missing Actions ─────────────────────────────────────────────────
+document.getElementById('btn-locate-folder').addEventListener('click', async () => {
+  const btn = document.getElementById('btn-locate-folder');
+  btn.textContent = 'Searching...';
+  btn.disabled = true;
+
+  try {
+    const result = await api('POST', '/locate-folder');
+    const resultsEl = document.getElementById('locate-results');
+    const listEl = document.getElementById('locate-results-list');
+
+    if (result.folders && result.folders.length > 0) {
+      resultsEl.style.display = 'block';
+      listEl.innerHTML = result.folders.map(folder => `
+        <button class="locate-result-item" onclick="selectFolder('${folder.replace(/'/g, "\\'")}')"
+                title="${folder}">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+          </svg>
+          <span>${folder}</span>
+        </button>
+      `).join('');
+    } else {
+      resultsEl.style.display = 'block';
+      listEl.innerHTML = '<p class="no-results">No folders found. Try choosing a new folder instead.</p>';
+    }
+  } catch (e) {
+    console.error('Locate failed:', e);
+  } finally {
+    btn.innerHTML = `
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="11" cy="11" r="8"></circle>
+        <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+      </svg>
+      Locate Folder`;
+    btn.disabled = false;
+  }
+});
+
+document.getElementById('btn-choose-folder').addEventListener('click', async () => {
+  const btn = document.getElementById('btn-choose-folder');
+  btn.textContent = 'Opening...';
+  btn.disabled = true;
+
+  try {
+    const result = await api('POST', '/choose-folder');
+    if (result.success && result.folder) {
+      await api('POST', '/set-folder', { folder: result.folder, createDropZone: true });
+    }
+  } catch (e) {
+    console.error('Choose folder failed:', e);
+  } finally {
+    btn.innerHTML = `
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+        <line x1="12" y1="11" x2="12" y2="17"></line>
+        <line x1="9" y1="14" x2="15" y2="14"></line>
+      </svg>
+      Choose New Folder`;
+    btn.disabled = false;
+  }
+});
+
+async function selectFolder(folderPath) {
+  await api('POST', '/set-folder', { folder: folderPath });
+}
+window.selectFolder = selectFolder;
+
 // ─── SSE (Server-Sent Events) ───────────────────────────────────────────────
 function connectSSE() {
   const evtSource = new EventSource('/api/events');
@@ -303,6 +396,8 @@ function connectSSE() {
     const data = JSON.parse(e.data);
     videos = data.videos;
     currentVideoId = data.currentVideoId;
+    currentWatchFolder = data.watchFolder || '';
+    isWatchFolderMissing = data.watchFolderExists === false;
     renderVideoList();
     updateNowPlaying();
   });

@@ -11,7 +11,8 @@ const PORT = 3000;
 const VLC_HTTP_PORT = 9090;
 const VLC_HTTP_PASSWORD = 'vlcremote';
 const VLC_PATH = '/Applications/VLC.app/Contents/MacOS/VLC';
-const WATCH_FOLDER = path.join(require('os').homedir(), 'Desktop', 'dropZone');
+const DEFAULT_WATCH_FOLDER = path.join(require('os').homedir(), 'Desktop', 'dropZone');
+const CONFIG_FILE = path.join(__dirname, 'config.json');
 const LIBRARY_FILE = path.join(__dirname, 'library.json');
 const POLL_INTERVAL_MS = 2000;
 
@@ -25,6 +26,30 @@ let vlcGeneration = 0;  // Tracks which VLC instance we're on (prevents exit han
 let pollCount = 0;      // Throttle library saves
 let vlcHasPlayed = false; // True once VLC has reported 'playing' state at least once
 let stoppedPollCount = 0; // Consecutive polls where VLC reported 'stopped'
+let watchFolder = DEFAULT_WATCH_FOLDER;
+let folderWatcher = null; // chokidar watcher instance
+
+// ─── Config Persistence ─────────────────────────────────────────────────────
+function loadConfig() {
+  try {
+    if (fs.existsSync(CONFIG_FILE)) {
+      const config = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf-8'));
+      if (config.watchFolder) {
+        watchFolder = config.watchFolder;
+      }
+    }
+  } catch (e) {
+    console.error('Failed to load config:', e.message);
+  }
+}
+
+function saveConfig() {
+  try {
+    fs.writeFileSync(CONFIG_FILE, JSON.stringify({ watchFolder }, null, 2));
+  } catch (e) {
+    console.error('Failed to save config:', e.message);
+  }
+}
 
 // ─── Library Persistence ────────────────────────────────────────────────────
 function loadLibrary() {
@@ -69,15 +94,24 @@ function broadcast(event, data) {
 }
 
 function broadcastFullState() {
-  broadcast('library', { videos: library, currentVideoId });
+  broadcast('library', {
+    videos: library,
+    currentVideoId,
+    watchFolder,
+    watchFolderExists: watchFolderExists(),
+  });
 }
 
 // ─── Watch Folder ───────────────────────────────────────────────────────────
 function ensureWatchFolder() {
-  if (!fs.existsSync(WATCH_FOLDER)) {
-    fs.mkdirSync(WATCH_FOLDER, { recursive: true });
-    console.log(`Created watch folder: ${WATCH_FOLDER}`);
+  if (!fs.existsSync(watchFolder)) {
+    fs.mkdirSync(watchFolder, { recursive: true });
+    console.log(`Created watch folder: ${watchFolder}`);
   }
+}
+
+function watchFolderExists() {
+  return fs.existsSync(watchFolder);
 }
 
 function isMkv(filePath) {
@@ -90,10 +124,12 @@ function naturalCompare(a, b) {
 }
 
 function scanFolder() {
-  const files = fs.readdirSync(WATCH_FOLDER).filter(f => isMkv(f)).sort(naturalCompare);
+  if (!watchFolderExists()) return;
+
+  const files = fs.readdirSync(watchFolder).filter(f => isMkv(f)).sort(naturalCompare);
   let added = 0;
   for (const file of files) {
-    const fullPath = path.join(WATCH_FOLDER, file);
+    const fullPath = path.join(watchFolder, file);
     if (!findVideoByPath(fullPath)) {
       library.push({
         id: uuidv4(),
@@ -123,11 +159,33 @@ function scanFolder() {
   }
 }
 
+function stopWatcher() {
+  if (folderWatcher) {
+    folderWatcher.close();
+    folderWatcher = null;
+  }
+}
+
 function startWatcher() {
-  ensureWatchFolder();
+  stopWatcher();
+
+  // First run: no config file exists yet → create folder and save config
+  if (!fs.existsSync(CONFIG_FILE)) {
+    ensureWatchFolder();
+    saveConfig();
+  }
+
+  // If the configured folder doesn't exist, don't silently recreate it.
+  // The frontend will show a "folder missing" state with relocate options.
+  if (!watchFolderExists()) {
+    console.log(`Watch folder missing: ${watchFolder}`);
+    console.log('  Waiting for user to locate or choose a new folder...');
+    return;
+  }
+
   scanFolder();
 
-  const watcher = chokidar.watch(WATCH_FOLDER, {
+  folderWatcher = chokidar.watch(watchFolder, {
     ignored: /(^|[\/\\])\../, // ignore dotfiles
     persistent: true,
     ignoreInitial: true,
@@ -137,7 +195,7 @@ function startWatcher() {
     },
   });
 
-  watcher.on('add', filePath => {
+  folderWatcher.on('add', filePath => {
     if (!isMkv(filePath)) return;
     if (findVideoByPath(filePath)) return;
 
@@ -158,7 +216,7 @@ function startWatcher() {
     broadcastFullState();
   });
 
-  watcher.on('unlink', filePath => {
+  folderWatcher.on('unlink', filePath => {
     const video = findVideoByPath(filePath);
     if (video) {
       video.missing = true;
@@ -168,7 +226,7 @@ function startWatcher() {
     }
   });
 
-  console.log(`Watching folder: ${WATCH_FOLDER}`);
+  console.log(`Watching folder: ${watchFolder}`);
 }
 
 // ─── VLC Control ────────────────────────────────────────────────────────────
@@ -580,14 +638,85 @@ app.post('/api/vlc/next', (req, res) => {
   res.json({ success: true });
 });
 
-// Open dropZone folder in Finder
+// Open watch folder in Finder
 app.post('/api/open-folder', (req, res) => {
   try {
-    execSync(`open "${WATCH_FOLDER}"`);
+    execSync(`open "${watchFolder}"`);
     res.json({ success: true });
   } catch (e) {
     res.status(500).json({ error: 'Failed to open folder' });
   }
+});
+
+// Locate moved dropZone folder using Spotlight
+app.post('/api/locate-folder', (req, res) => {
+  try {
+    // Use mdfind (Spotlight) to search for folders named "dropZone"
+    const folderName = path.basename(watchFolder);
+    const results = execSync(
+      `mdfind "kMDItemFSName == '${folderName}' && kMDItemContentType == 'public.folder'"`,
+      { encoding: 'utf-8', timeout: 10000 }
+    ).trim();
+
+    const folders = results
+      .split('\n')
+      .filter(p => p.length > 0 && fs.existsSync(p))
+      // Exclude the current configured path if it doesn't exist
+      .filter(p => p !== watchFolder || fs.existsSync(p));
+
+    res.json({ success: true, folders });
+  } catch (e) {
+    res.json({ success: true, folders: [] });
+  }
+});
+
+// Open native macOS folder picker
+app.post('/api/choose-folder', (req, res) => {
+  try {
+    const result = execSync(
+      `osascript -e 'POSIX path of (choose folder with prompt "Choose where to create your dropZone folder")'`,
+      { encoding: 'utf-8', timeout: 60000 }
+    ).trim();
+
+    // osascript returns path with trailing slash, remove it
+    const chosenPath = result.replace(/\/$/, '');
+
+    if (chosenPath && fs.existsSync(chosenPath)) {
+      res.json({ success: true, folder: chosenPath });
+    } else {
+      res.status(400).json({ error: 'Invalid folder selected' });
+    }
+  } catch (e) {
+    // User cancelled the dialog
+    res.json({ success: false, cancelled: true });
+  }
+});
+
+// Set watch folder to a new path
+app.post('/api/set-folder', (req, res) => {
+  const { folder, createDropZone } = req.body;
+  if (!folder) return res.status(400).json({ error: 'No folder specified' });
+
+  // If createDropZone is true, create a dropZone subfolder inside the chosen path
+  if (createDropZone) {
+    watchFolder = path.join(folder, 'dropZone');
+  } else {
+    watchFolder = folder;
+  }
+
+  saveConfig();
+
+  // Ensure it exists
+  ensureWatchFolder();
+
+  // Clear library and re-scan from new folder
+  library = [];
+  saveLibrary();
+  startWatcher();
+  broadcastFullState();
+
+  console.log(`Watch folder changed to: ${watchFolder}`);
+  res.json({ success: true, watchFolder });
 });
 
 // Force re-scan
@@ -604,7 +733,13 @@ app.get('/api/events', (req, res) => {
   res.setHeader('X-Accel-Buffering', 'no');
 
   // Send initial state
-  const initMsg = `event: library\ndata: ${JSON.stringify({ videos: library, currentVideoId })}\n\n`;
+  const initData = {
+    videos: library,
+    currentVideoId,
+    watchFolder,
+    watchFolderExists: watchFolderExists(),
+  };
+  const initMsg = `event: library\ndata: ${JSON.stringify(initData)}\n\n`;
   res.write(initMsg);
 
   sseClients.push(res);
@@ -615,12 +750,13 @@ app.get('/api/events', (req, res) => {
 });
 
 // ─── Start ──────────────────────────────────────────────────────────────────
+loadConfig();
 loadLibrary();
 startWatcher();
 
 app.listen(PORT, () => {
   console.log(`\n  🎬 Video Queue Manager running at http://localhost:${PORT}`);
-  console.log(`  📁 Watching folder: ${WATCH_FOLDER}\n`);
+  console.log(`  📁 Watching folder: ${watchFolder}\n`);
 });
 
 // Graceful shutdown
