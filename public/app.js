@@ -292,8 +292,7 @@ btnContinue.addEventListener('click', () => {
 });
 
 document.getElementById('btn-open-folder').addEventListener('click', () => {
-  // Can't open Finder from browser, but we can tell the user
-  alert('Open Finder and navigate to:\n~/Desktop/dropZone\n\nDrop your .mkv files there!');
+  api('POST', '/open-folder');
 });
 
 // ─── SSE (Server-Sent Events) ───────────────────────────────────────────────

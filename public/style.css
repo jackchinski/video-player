@@ -273,6 +273,40 @@ html, body {
   border: 1px solid var(--border-subtle);
 }
 
+.empty-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 8px 0 4px;
+}
+
+.empty-step {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+  animation: fadeSlideIn 0.4s ease both;
+}
+
+.empty-step:nth-child(1) { animation-delay: 0.15s; }
+.empty-step:nth-child(2) { animation-delay: 0.3s; }
+.empty-step:nth-child(3) { animation-delay: 0.45s; }
+
+.step-number {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: rgba(108, 92, 231, 0.15);
+  color: var(--color-accent-hover);
+  font-size: 0.75rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
 /* ─── Video List ─────────────────────────────────────────────────────────── */
 .video-list {
   flex: 1;

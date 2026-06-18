@@ -205,9 +205,18 @@ function vlcHttpRequest(path) {
 async function pollVlcStatus() {
   if (!currentVideoId) return;
 
+  // Capture generation at start of poll — if it changes mid-poll, discard results
+  const pollGeneration = vlcGeneration;
+
   try {
     const status = await vlcHttpRequest('/requests/status.json');
     if (!status) return;
+
+    // If generation changed while we were waiting for HTTP response, ignore this poll
+    if (pollGeneration !== vlcGeneration) {
+      console.log(`  Ignoring stale poll result (gen ${pollGeneration}, current ${vlcGeneration})`);
+      return;
+    }
 
     const video = findVideoById(currentVideoId);
     if (!video) return;
@@ -403,17 +412,27 @@ function launchVlc(filePath, startTime = 0) {
     vlcProcess = null;
   });
 
-  // Wait a bit for VLC HTTP interface to be ready, then start polling
-  setTimeout(startPolling, 3000);
+  // Wait for old VLC to fully die and new VLC HTTP interface to be ready.
+  // 5 seconds gives enough time for port 9090 to be released and rebound.
+  setTimeout(startPolling, 5000);
 }
 
 function killVlc() {
   stopPolling();
   if (vlcProcess) {
     try {
-      vlcProcess.kill('SIGTERM');
+      // Use SIGKILL for reliable termination on macOS.
+      // SIGTERM often just closes VLC's video window without quitting the process,
+      // leaving the HTTP interface alive on port 9090 and causing port conflicts.
+      vlcProcess.kill('SIGKILL');
     } catch {}
     vlcProcess = null;
+  }
+  // Also kill any orphaned VLC processes that might hold port 9090
+  try {
+    execSync('pkill -9 -f "VLC.*--http-port 9090"', { stdio: 'ignore' });
+  } catch {
+    // No orphaned VLC processes, that's fine
   }
 }
 
@@ -550,14 +569,25 @@ app.post('/api/vlc/stop', (req, res) => {
 // Play next
 app.post('/api/vlc/next', (req, res) => {
   killVlc();
+  const finishedId = currentVideoId;
   if (currentVideoId) {
     const video = findVideoById(currentVideoId);
     if (video && video.currentTime > 0) video.status = 'partial';
     saveLibrary();
     currentVideoId = null;
   }
-  playNext();
+  playNext(finishedId);
   res.json({ success: true });
+});
+
+// Open dropZone folder in Finder
+app.post('/api/open-folder', (req, res) => {
+  try {
+    execSync(`open "${WATCH_FOLDER}"`);
+    res.json({ success: true });
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to open folder' });
+  }
 });
 
 // Force re-scan
