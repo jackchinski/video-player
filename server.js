@@ -416,6 +416,7 @@ function launchVlc(filePath, startTime = 0) {
 
   const args = [
     filePath,
+    '--fullscreen',
     '--extraintf', 'http',
     '--http-password', VLC_HTTP_PASSWORD,
     '--http-port', String(VLC_HTTP_PORT),
