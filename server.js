@@ -430,7 +430,7 @@ function launchVlc(filePath, startTime = 0) {
   console.log(`Launching VLC [gen ${myGeneration}]: ${path.basename(filePath)} @ ${startTime}s`);
 
   vlcProcess = spawn(VLC_PATH, args, {
-    detached: false,
+    detached: true,
     stdio: 'ignore',
   });
 
