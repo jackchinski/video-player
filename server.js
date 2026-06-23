@@ -126,7 +126,13 @@ function naturalCompare(a, b) {
 function scanFolder() {
   if (!watchFolderExists()) return;
 
-  const files = fs.readdirSync(watchFolder).filter(f => isMkv(f)).sort(naturalCompare);
+  let files;
+  try {
+    files = fs.readdirSync(watchFolder).filter(f => isMkv(f)).sort(naturalCompare);
+  } catch (e) {
+    console.error(`Cannot read watch folder: ${e.message}`);
+    return;
+  }
   let added = 0;
   for (const file of files) {
     const fullPath = path.join(watchFolder, file);
@@ -185,15 +191,20 @@ function startWatcher() {
 
   scanFolder();
 
-  folderWatcher = chokidar.watch(watchFolder, {
-    ignored: /(^|[\/\\])\../, // ignore dotfiles
-    persistent: true,
-    ignoreInitial: true,
-    awaitWriteFinish: {
-      stabilityThreshold: 2000,
-      pollInterval: 500,
-    },
-  });
+  try {
+    folderWatcher = chokidar.watch(watchFolder, {
+      ignored: /(^|[\/\\])\.\./, // ignore dotfiles
+      persistent: true,
+      ignoreInitial: true,
+      awaitWriteFinish: {
+        stabilityThreshold: 2000,
+        pollInterval: 500,
+      },
+    });
+  } catch (e) {
+    console.error(`Cannot watch folder: ${e.message}`);
+    return;
+  }
 
   folderWatcher.on('add', filePath => {
     if (!isMkv(filePath)) return;
