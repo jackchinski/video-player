@@ -225,6 +225,127 @@ html, body {
   color: var(--text-primary);
 }
 
+.btn-danger {
+  background: linear-gradient(135deg, var(--color-danger), #e8436f);
+  color: white;
+  padding: 10px 20px;
+}
+
+.btn-danger:hover {
+  opacity: 0.9;
+  transform: translateY(-1px);
+  box-shadow: 0 6px 20px rgba(255, 71, 87, 0.3);
+}
+
+/* Icon-only power button in the header */
+.btn-quit {
+  padding: 8px 10px;
+}
+
+.btn-quit:hover {
+  color: var(--color-danger);
+  background: rgba(255, 71, 87, 0.1);
+  border-color: rgba(255, 71, 87, 0.3);
+}
+
+/* ─── Quit Dialog ────────────────────────────────────────────────────────── */
+.quit-dialog {
+  margin: auto;
+  padding: 0;
+  width: min(380px, calc(100vw - 32px));
+  border: 1px solid var(--border-hover);
+  border-radius: var(--radius-lg);
+  background: rgba(19, 22, 31, 0.92);
+  color: var(--text-primary);
+  font-family: var(--font);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+}
+
+.quit-dialog[open] {
+  animation: contextIn 0.18s ease;
+}
+
+.quit-dialog::backdrop {
+  background: rgba(5, 6, 10, 0.6);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+.quit-dialog form {
+  padding: 28px 24px 20px;
+  text-align: center;
+}
+
+.quit-dialog-icon,
+.stopped-icon {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  margin: 0 auto 16px;
+  border-radius: 50%;
+  color: var(--color-danger);
+  background: rgba(255, 71, 87, 0.12);
+}
+
+.quit-dialog h2,
+.stopped-card h2 {
+  font-size: 1.1rem;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.quit-dialog p,
+.stopped-card p {
+  font-size: 0.85rem;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.quit-dialog-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.quit-dialog-actions .btn {
+  flex: 1;
+  justify-content: center;
+  padding: 10px 16px;
+}
+
+/* ─── Stopped Screen ─────────────────────────────────────────────────────── */
+.stopped-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background:
+    radial-gradient(circle at 50% 35%, rgba(108, 92, 231, 0.12), transparent 60%),
+    var(--bg-primary);
+  animation: fadeSlideIn 0.35s ease both;
+}
+
+.stopped-screen[hidden] {
+  display: none;
+}
+
+.stopped-card {
+  max-width: 400px;
+  text-align: center;
+}
+
+.stopped-icon {
+  width: 64px;
+  height: 64px;
+  color: var(--color-watched);
+  background: var(--color-watched-dim);
+}
+
 /* ─── Empty State ────────────────────────────────────────────────────────── */
 .empty-state {
   flex: 1;

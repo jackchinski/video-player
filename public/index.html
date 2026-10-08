@@ -38,6 +38,12 @@
           </svg>
           Scan
         </button>
+        <button class="btn btn-ghost btn-quit" id="btn-quit" title="Quit Video Queue (stop the server)" aria-label="Quit Video Queue">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
+            <line x1="12" y1="2" x2="12" y2="12"></line>
+          </svg>
+        </button>
       </div>
     </header>
 
@@ -143,6 +149,37 @@
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
       Remove
     </button>
+  </div>
+
+  <!-- Quit confirmation -->
+  <dialog class="quit-dialog" id="quit-dialog">
+    <form method="dialog">
+      <div class="quit-dialog-icon">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
+          <line x1="12" y1="2" x2="12" y2="12"></line>
+        </svg>
+      </div>
+      <h2>Quit Video Queue?</h2>
+      <p>This stops the background server. Your watch progress is saved, and VLC will close if it's playing.</p>
+      <div class="quit-dialog-actions">
+        <button class="btn btn-ghost" value="cancel" id="btn-quit-cancel" autofocus>Cancel</button>
+        <button class="btn btn-danger" value="confirm" id="btn-quit-confirm">Quit</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Shown after the server has been stopped -->
+  <div class="stopped-screen" id="stopped-screen" hidden>
+    <div class="stopped-card">
+      <div class="stopped-icon">
+        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="20 6 9 17 4 12"></polyline>
+        </svg>
+      </div>
+      <h2>Video Queue has stopped</h2>
+      <p>Your progress is saved. You can close this tab.<br>Double-click <strong>VideoQueue</strong> to start it again.</p>
+    </div>
   </div>
 
   <script src="app.js"></script>

@@ -301,6 +301,32 @@ document.getElementById('btn-scan').addEventListener('click', () => {
   api('POST', '/scan');
 });
 
+// ─── Quit (stop server) ─────────────────────────────────────────────────────
+let serverStopped = false;
+const quitDialog = document.getElementById('quit-dialog');
+
+document.getElementById('btn-quit').addEventListener('click', () => {
+  quitDialog.returnValue = '';
+  quitDialog.showModal();
+});
+
+// Clicking the backdrop closes the dialog
+quitDialog.addEventListener('click', (e) => {
+  if (e.target === quitDialog) quitDialog.close('cancel');
+});
+
+quitDialog.addEventListener('close', async () => {
+  if (quitDialog.returnValue !== 'confirm') return;
+  serverStopped = true;
+  try {
+    await api('POST', '/shutdown');
+  } catch {
+    // Server may drop the connection while exiting — that's fine
+  }
+  document.getElementById('stopped-screen').hidden = false;
+  document.title = 'Video Queue (stopped)';
+});
+
 document.getElementById('btn-stop').addEventListener('click', () => {
   api('POST', '/vlc/stop');
 });
@@ -471,6 +497,7 @@ function connectSSE() {
 
   evtSource.onerror = () => {
     evtSource.close();
+    if (serverStopped) return; // intentionally shut down — don't reconnect
     // Reconnect after 3 seconds
     setTimeout(connectSSE, 3000);
   };

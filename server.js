@@ -779,6 +779,29 @@ app.post('/api/scan', (req, res) => {
   res.json({ success: true, count: library.length });
 });
 
+// Shut down the server (used by the "Quit" button in the UI)
+app.post('/api/shutdown', (req, res) => {
+  console.log('Shutdown requested from UI');
+  killVlc();
+  if (currentVideoId) {
+    const video = findVideoById(currentVideoId);
+    if (video && video.currentTime > 0 && video.status !== 'watched') video.status = 'partial';
+    currentVideoId = null;
+  }
+  saveLibrary();
+  stopWatcher();
+
+  // Remove the launcher's PID file so the next launch starts fresh
+  try { fs.unlinkSync(path.join(__dirname, '.server.pid')); } catch {}
+
+  // Close SSE streams and exit once the response has been flushed
+  res.on('finish', () => {
+    for (const client of sseClients) client.end();
+    setTimeout(() => process.exit(0), 100);
+  });
+  res.json({ success: true });
+});
+
 // SSE endpoint
 app.get('/api/events', (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
