@@ -11,7 +11,9 @@ const PORT = 3000;
 const VLC_HTTP_PORT = 9090;
 const VLC_HTTP_PASSWORD = 'vlcremote';
 const VLC_PATH = '/Applications/VLC.app/Contents/MacOS/VLC';
-const DEFAULT_WATCH_FOLDER = path.join(require('os').homedir(), 'Desktop', 'dropZone');
+// ~/Movies is used instead of ~/Desktop because macOS privacy protection (TCC)
+// blocks the .app launcher from reading Desktop/Documents/Downloads.
+const DEFAULT_WATCH_FOLDER = path.join(require('os').homedir(), 'Movies', 'dropZone');
 const CONFIG_FILE = path.join(__dirname, 'config.json');
 const LIBRARY_FILE = path.join(__dirname, 'library.json');
 const POLL_INTERVAL_MS = 2000;
@@ -152,16 +154,24 @@ function scanFolder() {
     }
   }
 
-  // Mark missing files
-  for (const video of library) {
-    video.missing = !fs.existsSync(video.filePath);
-  }
+  // Drop entries whose files no longer exist (deleted by the user).
+  // Safe because we returned early above if the watch folder itself is gone.
+  const before = library.length;
+  library = library.filter(video => {
+    if (fs.existsSync(video.filePath)) {
+      video.missing = false;
+      return true;
+    }
+    if (video.id === currentVideoId) currentVideoId = null;
+    return false;
+  });
+  const removed = before - library.length;
 
-  if (added > 0) {
+  if (added > 0 || removed > 0) {
     library.sort((a, b) => naturalCompare(a.fileName, b.fileName));
     saveLibrary();
     broadcastFullState();
-    console.log(`Scanned folder: added ${added} new video(s)`);
+    console.log(`Scanned folder: added ${added}, removed ${removed} video(s)`);
   }
 }
 
@@ -230,7 +240,8 @@ function startWatcher() {
   folderWatcher.on('unlink', filePath => {
     const video = findVideoByPath(filePath);
     if (video) {
-      video.missing = true;
+      library = library.filter(v => v !== video);
+      if (currentVideoId === video.id) currentVideoId = null;
       saveLibrary();
       broadcastFullState();
       console.log(`Video file removed: ${video.fileName}`);

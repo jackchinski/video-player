@@ -8,7 +8,7 @@ A local video queue manager for macOS. Drop `.mkv` files into a folder and binge
 
 ## Features
 
-- **Drop zone** — Watches `~/Desktop/dropZone` for new `.mkv` files and auto-adds them to your queue
+- **Drop zone** — Watches `~/Movies/dropZone` for new `.mkv` files and auto-adds them to your queue
 - **Smart playback tracking** — Saves your position in each video, resumes where you left off
 - **Auto-advance** — Finishes an episode? The next one starts automatically
 - **Web UI** — Clean dashboard at `localhost:3000` with progress rings, status indicators, and real-time updates via SSE
@@ -46,7 +46,7 @@ node server.js
 
 ---
 
-Drop your `.mkv` files into `~/Desktop/dropZone` and start watching.
+Drop your `.mkv` files into `~/Movies/dropZone` and start watching.
 
 ## Requirements
 
