@@ -49,8 +49,7 @@ if ! command -v node &>/dev/null; then
   exit 1
 fi
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-PROJECT_DIR="$(dirname "$(dirname "$(dirname "$SCRIPT_DIR")")")"
+PROJECT_DIR="PROJECT_DIR_PLACEHOLDER"
 PORT=3000
 PID_FILE="$PROJECT_DIR/.server.pid"
 LOG_FILE="$PROJECT_DIR/.server.log"
@@ -92,6 +91,9 @@ open "http://localhost:$PORT"
 LAUNCHER
 
 chmod +x "$MACOS_DIR/launch"
+
+# Bake in the absolute project path so the app works from any location
+sed -i '' "s|PROJECT_DIR_PLACEHOLDER|$PROJECT_DIR|g" "$MACOS_DIR/launch"
 
 # ─── Create Info.plist ───────────────────────────────────────────────────────
 cat > "$CONTENTS_DIR/Info.plist" << PLIST
