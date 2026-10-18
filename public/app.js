@@ -301,6 +301,10 @@ document.getElementById('btn-scan').addEventListener('click', () => {
   api('POST', '/scan');
 });
 
+document.getElementById('btn-header-open-folder').addEventListener('click', () => {
+  api('POST', '/open-folder');
+});
+
 // ─── Quit (stop server) ─────────────────────────────────────────────────────
 let serverStopped = false;
 const quitDialog = document.getElementById('quit-dialog');

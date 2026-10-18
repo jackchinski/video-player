@@ -237,6 +237,15 @@ html, body {
   box-shadow: 0 6px 20px rgba(255, 71, 87, 0.3);
 }
 
+/* Icon-only folder button in the header */
+.btn-folder {
+  padding: 8px 10px;
+}
+
+.btn-folder:hover {
+  color: var(--color-accent);
+}
+
 /* Icon-only power button in the header */
 .btn-quit {
   padding: 8px 10px;
