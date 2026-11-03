@@ -28,6 +28,7 @@ let vlcGeneration = 0;  // Tracks which VLC instance we're on (prevents exit han
 let pollCount = 0;      // Throttle library saves
 let vlcHasPlayed = false; // True once VLC has reported 'playing' state at least once
 let stoppedPollCount = 0; // Consecutive polls where VLC reported 'stopped'
+let vlcIsFullscreen = true; // Last known VLC fullscreen state (carried over to the next episode)
 let watchFolder = DEFAULT_WATCH_FOLDER;
 let folderWatcher = null; // chokidar watcher instance
 
@@ -282,6 +283,11 @@ function vlcHttpRequest(path) {
   });
 }
 
+// VLC's status.json reports fullscreen as a boolean or 0/1 depending on version
+function parseVlcFullscreen(value) {
+  return value === true || value === 1 || value === '1' || value === 'true';
+}
+
 async function pollVlcStatus() {
   if (!currentVideoId) return;
 
@@ -308,6 +314,9 @@ async function pollVlcStatus() {
     if (status.state === 'playing' || status.state === 'paused') {
       vlcHasPlayed = true;
       stoppedPollCount = 0;
+      // Remember fullscreen state only while actively playing — VLC may drop out of
+      // fullscreen once it stops, which would wrongly disable fullscreen for the next episode.
+      vlcIsFullscreen = parseVlcFullscreen(status.fullscreen);
     }
 
     // ── Handle VLC 'stopped' state ──────────────────────────────────────────
@@ -425,7 +434,7 @@ function stopPolling() {
   }
 }
 
-function launchVlc(filePath, startTime = 0) {
+function launchVlc(filePath, startTime = 0, fullscreen = true) {
   // Kill existing VLC process if any
   killVlc();
 
@@ -435,10 +444,11 @@ function launchVlc(filePath, startTime = 0) {
   pollCount = 0;
   vlcHasPlayed = false;
   stoppedPollCount = 0;
+  vlcIsFullscreen = fullscreen;
 
   const args = [
     filePath,
-    '--fullscreen',
+    fullscreen ? '--fullscreen' : '--no-fullscreen',
     '--extraintf', 'http',
     '--http-password', VLC_HTTP_PASSWORD,
     '--http-port', String(VLC_HTTP_PORT),
@@ -517,7 +527,7 @@ function killVlc() {
   }
 }
 
-function playVideo(id) {
+function playVideo(id, { fullscreen = true } = {}) {
   const video = findVideoById(id);
   if (!video) return { error: 'Video not found' };
   if (video.missing) return { error: 'Video file is missing' };
@@ -531,14 +541,14 @@ function playVideo(id) {
   video.lastPlayedAt = new Date().toISOString();
 
   const startTime = video.status === 'partial' ? video.currentTime : 0;
-  launchVlc(video.filePath, startTime);
+  launchVlc(video.filePath, startTime, fullscreen);
   saveLibrary();
   broadcastFullState();
 
   return { success: true, startTime };
 }
 
-function playNext(finishedVideoId) {
+function playNext(finishedVideoId, fullscreen = vlcIsFullscreen) {
   // Find the video that just finished and play the next one in queue order
   let nextIndex = -1;
 
@@ -564,8 +574,8 @@ function playNext(finishedVideoId) {
 
   const next = library[nextIndex];
   if (next && !next.missing) {
-    console.log(`Auto-playing next: ${next.fileName}`);
-    playVideo(next.id);
+    console.log(`Auto-playing next: ${next.fileName} (fullscreen: ${fullscreen})`);
+    playVideo(next.id, { fullscreen });
   } else {
     console.log('Queue complete — no more videos to play');
     broadcast('queue-complete', {});
@@ -648,7 +658,16 @@ app.post('/api/vlc/stop', (req, res) => {
 });
 
 // Play next
-app.post('/api/vlc/next', (req, res) => {
+app.post('/api/vlc/next', async (req, res) => {
+  // Grab VLC's current fullscreen state right before killing it (falls back to last polled value)
+  if (currentVideoId) {
+    try {
+      const status = await vlcHttpRequest('/requests/status.json');
+      if (status && (status.state === 'playing' || status.state === 'paused')) {
+        vlcIsFullscreen = parseVlcFullscreen(status.fullscreen);
+      }
+    } catch {}
+  }
   killVlc();
   const finishedId = currentVideoId;
   if (currentVideoId) {
