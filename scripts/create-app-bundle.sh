@@ -88,23 +88,8 @@ fi
 
 # Open browser
 URL="http://localhost:$PORT"
-# Arc ignores `open URL` (tab lands nowhere visible) when it's running with no
-# windows, so drive it directly: ensure a window exists, add the tab, focus it.
-if [ -d "/Applications/Arc.app" ] && osascript - "$URL" <<'APPLESCRIPT' 2>/dev/null
-on run argv
-  set theURL to item 1 of argv
-  tell application "Arc"
-    if (count of windows) is 0 then make new window
-    tell front window to make new tab with properties {URL:theURL}
-    activate
-  end tell
-end run
-APPLESCRIPT
-then
-  :
-else
-  open "$URL"
-fi
+# Opens in the system default browser
+open "$URL"
 LAUNCHER
 
 chmod +x "$MACOS_DIR/launch"
