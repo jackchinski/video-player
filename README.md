@@ -1,6 +1,6 @@
 # 🎬 VideoQueue
 
-A local video queue manager for macOS. Drop `.mkv` files into a folder and binge-watch them in order — VideoQueue tracks your progress, auto-advances to the next episode, and picks up right where you left off.
+A local video queue manager for macOS. Drop `.mkv` or `.m4v` files into a folder and binge-watch them in order — VideoQueue tracks your progress, auto-advances to the next episode, and picks up right where you left off.
 
 ![macOS](https://img.shields.io/badge/macOS-000?logo=apple&logoColor=white)
 ![Node.js](https://img.shields.io/badge/Node.js-339933?logo=node.js&logoColor=white)
@@ -8,7 +8,7 @@ A local video queue manager for macOS. Drop `.mkv` files into a folder and binge
 
 ## Features
 
-- **Drop zone** — Watches `~/Movies/dropZone` for new `.mkv` files and auto-adds them to your queue
+- **Drop zone** — Watches `~/Movies/dropZone` for new `.mkv` or `.m4v` files and auto-adds them to your queue
 - **Smart playback tracking** — Saves your position in each video, resumes where you left off
 - **Auto-advance** — Finishes an episode? The next one starts automatically
 - **Web UI** — Clean dashboard at `localhost:3000` with progress rings, status indicators, and real-time updates via SSE
@@ -46,7 +46,7 @@ node server.js
 
 ---
 
-Drop your `.mkv` files into `~/Movies/dropZone` and start watching.
+Drop your `.mkv` or `.m4v` files into `~/Movies/dropZone` and start watching.
 
 ## Requirements
 

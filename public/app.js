@@ -73,8 +73,8 @@ function updateContinueButton() {
 }
 
 function cleanFileName(name) {
-  // Remove .mkv extension and clean up common patterns
-  return name.replace(/\.mkv$/i, '');
+  // Remove video extension and clean up common patterns
+  return name.replace(/\.(mkv|m4v)$/i, '');
 }
 
 function getProgressPercent(video) {
@@ -109,7 +109,7 @@ function renderVideoList() {
     document.getElementById('folder-path').textContent = currentWatchFolder;
     document.querySelector('#empty-state h2').textContent = `Welcome to Video Queue`;
     document.querySelector('#empty-state > p').innerHTML = 
-      `A <strong>${folderName}</strong> folder has been created at <strong>${shortParent}</strong>.<br>Drop your <code>.mkv</code> video files in there to get started.`;
+      `A <strong>${folderName}</strong> folder has been created at <strong>${shortParent}</strong>.<br>Drop your <code>.mkv</code> or <code>.m4v</code> video files in there to get started.`;
     return;
   }
 

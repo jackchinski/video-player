@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-VideoQueue is a local video queue manager for macOS. It watches a folder (`~/Movies/dropZone`) for `.mkv` files, presents them in a web UI at `localhost:3000`, and plays them sequentially through VLC with full playback tracking.
+VideoQueue is a local video queue manager for macOS. It watches a folder (`~/Movies/dropZone`) for `.mkv` or `.m4v` files, presents them in a web UI at `localhost:3000`, and plays them sequentially through VLC with full playback tracking.
 
 ## Architecture
 
@@ -59,7 +59,7 @@ VLC reports `state: 'stopped'` for both "video ended naturally" and "user closed
 npm install
 node server.js
 # Open http://localhost:3000
-# Drop .mkv files into ~/Movies/dropZone
+# Drop .mkv or .m4v files into ~/Movies/dropZone
 ```
 
 ## Dependencies

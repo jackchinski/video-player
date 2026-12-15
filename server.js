@@ -117,8 +117,10 @@ function watchFolderExists() {
   return fs.existsSync(watchFolder);
 }
 
-function isMkv(filePath) {
-  return path.extname(filePath).toLowerCase() === '.mkv';
+const VIDEO_EXTENSIONS = ['.mkv', '.m4v'];
+
+function isVideoFile(filePath) {
+  return VIDEO_EXTENSIONS.includes(path.extname(filePath).toLowerCase());
 }
 
 // Natural sort: "Episode 2" before "Episode 10"
@@ -131,7 +133,7 @@ function scanFolder() {
 
   let files;
   try {
-    files = fs.readdirSync(watchFolder).filter(f => isMkv(f)).sort(naturalCompare);
+    files = fs.readdirSync(watchFolder).filter(f => isVideoFile(f)).sort(naturalCompare);
   } catch (e) {
     console.error(`Cannot read watch folder: ${e.message}`);
     return;
@@ -218,7 +220,7 @@ function startWatcher() {
   }
 
   folderWatcher.on('add', filePath => {
-    if (!isMkv(filePath)) return;
+    if (!isVideoFile(filePath)) return;
     if (findVideoByPath(filePath)) return;
 
     console.log(`New video detected: ${path.basename(filePath)}`);
